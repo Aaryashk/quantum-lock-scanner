@@ -76,6 +76,20 @@ def judge_lock(kind: str, size: int) -> str:
         return RED
     if kind == "ED25519":
         return RED
+
+    # TLS settings: "the oldest TLS version this website still lets visitors use".
+    # The kind arrives as "TLS1.0", "TLS1.1", "TLS1.2" or "TLS1.3".
+    # 1.0/1.1: retired and weak even today. 1.2: can never carry the quantum-safe handshake.
+    # 1.3: the setting is ready (the best there is); the door check judges the real handshake.
+    if kind == "TLS1.0":
+        return RED
+    if kind == "TLS1.1":
+        return RED
+    if kind == "TLS1.2":
+        return AMBER
+    if kind == "TLS1.3":
+        return GREEN
+
     return UNKNOWN
 
 

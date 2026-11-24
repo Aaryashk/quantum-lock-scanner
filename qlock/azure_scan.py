@@ -1,8 +1,10 @@
 """The inspector's walk through an Azure account.
 
-It visits three kinds of rooms:
+It visits these kinds of rooms:
     1. Key Vaults - the safe rooms, holding keys and certificates
     2. Storage accounts - the filing rooms, whose files are locked with AES
+    3. Web apps (App Service) and Front Door - the reception desks, whose setting
+       "oldest TLS version allowed" decides how old a visitor's lock may be
 It reads the label on every lock and fills in one index card (a Lock) for each.
 
 Azure's answers are long forms. The small "translator" functions below copy only
@@ -12,7 +14,7 @@ the three things we care about - where, kind, size - onto our index cards.
 import base64
 
 from qlock.azure_cli import AzureError, run_az
-from qlock.locks import CERTIFICATE, KEY, STORAGE, Lock
+from qlock.locks import CERTIFICATE, HANDSHAKE, KEY, STORAGE, Lock
 
 # Elliptic-curve ("EC") locks are named by their curve. The number is the key size.
 CURVE_SIZES = {"P-256": 256, "P-256K": 256, "P-384": 384, "P-521": 521}
@@ -148,3 +150,89 @@ def find_web_doors(run=run_az) -> list[str]:
 
     # Remove blanks and repeats, keep the order.
     return list(dict.fromkeys(h for h in hosts if h))
+
+
+# ---------- the reception desks: web apps and Front Door ----------
+
+# Front Door's settings live one level below the profile, so we ask Azure's main
+# address book (Resource Manager) directly. This is the version of its form we read.
+CDN_API = "api-version=2024-02-01"
+
+
+def normalize_tls_version(raw) -> str:
+    """Azure spells TLS versions two ways: App Service says '1.2', Front Door says 'TLS12'.
+    Turn both into one spelling for our rulebook: 'TLS1.2'."""
+    text = str(raw or "").upper().replace("TLS", "").strip()
+    if len(text) == 2 and text.isdigit():  # "12" -> "1.2"
+        text = f"{text[0]}.{text[1]}"
+    return f"TLS{text}" if text else "TLS-NOT-SET"
+
+
+def lock_from_tls_floor(where: str, raw) -> Lock:
+    # Not a lock itself, but the rule for which locks a visitor may use. TLS 1.3 is the
+    # only version that can carry the new quantum-safe handshake (ML-KEM).
+    return Lock(where=f"{where}: oldest TLS version allowed", kind=normalize_tls_version(raw),
+                size=0, job=HANDSHAKE)
+
+
+def _app_doors(app: dict) -> list[str]:
+    """A running, public app's addresses: custom names if any, else Azure's own one."""
+    if app.get("state") != "Running" or app.get("publicNetworkAccess") == "Disabled":
+        return []
+    names = app.get("hostNames") or []
+    custom = [h for h in names if not h.endswith(".azurewebsites.net")]
+    return custom or [app.get("defaultHostName")]
+
+
+def scan_web_settings(run=run_az) -> tuple[list[Lock], list[str], list[str]]:
+    """Read every web app's and Front Door domain's TLS setting.
+
+    Returns (locks, notes for a human, public addresses to check from outside).
+    """
+    locks: list[Lock] = []
+    notes: list[str] = []
+    hosts: list[str] = []
+
+    # App Service: the most common way to run a website on Azure.
+    for app in run(["webapp", "list"]) or []:
+        name = app.get("name", "?")
+        try:
+            config = run(["webapp", "config", "show", "--ids", app["id"]]) or {}
+        except AzureError as err:
+            notes.append(f"Couldn't read the settings of App Service '{name}' ({err}).")
+            continue
+        locks.append(lock_from_tls_floor(f"App Service '{name}'", config.get("minTlsVersion")))
+        # The "back office" door used to upload new versions of the app has its own setting.
+        if config.get("scmMinTlsVersion"):
+            locks.append(lock_from_tls_floor(f"App Service '{name}' (deploy door)",
+                                             config["scmMinTlsVersion"]))
+        if app.get("httpsOnly") is False:
+            notes.append(f"App Service '{name}' also accepts plain http:// visits with no lock "
+                         "at all. Turning on 'HTTPS Only' fixes that.")
+        hosts += _app_doors(app)
+
+    # Front Door (Standard/Premium): Azure's front gate that sits before many websites.
+    for profile in run(["resource", "list", "--resource-type", "Microsoft.Cdn/profiles"]) or []:
+        if "AzureFrontDoor" not in ((profile.get("sku") or {}).get("name") or ""):
+            continue  # a plain CDN profile, not a Front Door
+        pname = profile.get("name", "?")
+        try:
+            domains = run(["rest", "--method", "get",
+                           "--url", f"{profile['id']}/customDomains?{CDN_API}"]) or {}
+            endpoints = run(["rest", "--method", "get",
+                             "--url", f"{profile['id']}/afdEndpoints?{CDN_API}"]) or {}
+        except AzureError as err:
+            notes.append(f"Couldn't read Front Door '{pname}' ({err}).")
+            continue
+        for domain in domains.get("value") or []:
+            props = domain.get("properties") or {}
+            host = props.get("hostName", "?")
+            tls = (props.get("tlsSettings") or {}).get("minimumTlsVersion")
+            locks.append(lock_from_tls_floor(f"Front Door '{pname}': {host}", tls))
+            hosts.append(host)
+        for endpoint in endpoints.get("value") or []:
+            props = endpoint.get("properties") or {}
+            if props.get("enabledState", "Enabled") == "Enabled":
+                hosts.append(props.get("hostName"))
+
+    return locks, notes, list(dict.fromkeys(h for h in hosts if h))

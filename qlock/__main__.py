@@ -14,7 +14,7 @@ import os
 import sys
 
 from qlock.azure_cli import AzureError, run_az
-from qlock.azure_scan import find_web_doors, scan_azure
+from qlock.azure_scan import find_web_doors, scan_azure, scan_web_settings
 from qlock.cbom import build_cbom
 from qlock.doors import find_openssl, inspect_doors, make_runner
 from qlock.report import build_report
@@ -68,7 +68,9 @@ def main() -> None:
             subscription = run_az(["account", "show"]).get("name", "?")
             print(f"Looking (read-only) at Azure subscription '{subscription}'...")
             locks, notes = scan_azure()
-            hosts = find_web_doors()
+            web_locks, web_notes, web_hosts = scan_web_settings()
+            locks, notes = locks + web_locks, notes + web_notes
+            hosts = find_web_doors() + web_hosts
         except AzureError as err:
             print(f"Could not talk to Azure: {err}")
             print("Tip: run  az login  to sign in, then try again.")

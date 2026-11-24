@@ -73,11 +73,17 @@ def lock_to_component(number: int, lock: Lock) -> dict:
     if level is not None:
         algorithm["nistQuantumSecurityLevel"] = level
     name = f"{lock.kind}-{lock.size}" if lock.size else lock.kind
+    crypto = {"assetType": "algorithm", "algorithmProperties": algorithm}
+    if lock.kind.upper().startswith("TLS1."):
+        # A TLS setting is a protocol (a set of rules), not an algorithm - CycloneDX has
+        # its own kind of entry for that.
+        crypto = {"assetType": "protocol",
+                  "protocolProperties": {"type": "tls", "version": lock.kind[3:]}}
     return {
         "type": "cryptographic-asset",
         "bom-ref": f"lock-{number}",
         "name": name,
-        "cryptoProperties": {"assetType": "algorithm", "algorithmProperties": algorithm},
+        "cryptoProperties": crypto,
         "properties": [
             {"name": "qlock:where", "value": lock.where},
             {"name": "qlock:job", "value": lock.job},
