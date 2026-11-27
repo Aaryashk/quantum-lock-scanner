@@ -33,7 +33,7 @@ This tool does that step.
 |---|---|
 | Azure Key Vault | Every key and certificate: RSA, EC, AES and their sizes |
 | Azure Storage | Data-at-rest encryption (AES-256) |
-| Azure App Service and Front Door | The oldest TLS version each web app and domain still allows (only TLS 1.3 can carry the quantum-safe handshake), and their public addresses for the website check |
+| Azure App Service and Front Door | The oldest TLS version each web app and domain still allows (only TLS 1.3 can carry the quantum-safe handshake), and their public addresses for the website check (App Service tested live) |
 | Public websites | The certificate ("ID card") and the TLS handshake each site uses |
 | SSH servers | The handshake and ID-key type a modern SSH client would end up using |
 | VPN gateways (IKEv2) | The handshake a gateway picks, including the ML-KEM add-on (experimental) |
@@ -110,7 +110,7 @@ The checks use stand-in answers, so they never touch real Azure or real websites
 
 Early but working (v0.0.1). Planned next:
 - more Azure services (SQL, Application Gateway)
-- try the App Service and Front Door check on a live web app
+- try the Front Door check on a live Front Door
 - test the VPN check against other gateway brands
 
 ## Licence
